@@ -24,7 +24,7 @@ if not firebase_admin._apps:
 db = firestore.client()
 
 # ==========================================
-# 1. CARGA DE DATOS 
+# 1. CARGA Y PREPARACIÓN DE DATOS
 # ==========================================
 @st.cache_data
 def cargar_datos_unicos():
@@ -42,12 +42,53 @@ def cargar_datos_unicos():
         with open("hints_es_40.json", "r", encoding="utf-8") as f:
             hints = json.load(f)
 
+    # textos_resumidos_es_40.json es opcional: {"contextos": {question_id: texto}, "explicaciones":
+    # {question_id: texto}, "justificaciones": {question_id: {error_type: texto}}}. Son textos solo para
+    # mostrar en pantalla (material_apoyo/propuesta_textos_cortos.md):
+    #   - contextos y explicaciones: versiones más cortas del contexto y de la explicación oficial
+    #     («Solución de libro»). Quitan instrucciones del libro y repeticiones, pero no ningún dato que
+    #     usen la pregunta, la explicación oficial o el alumno. La explicación corta es una por pregunta:
+    #     la ven igual todos los roles, también Ideal y Desinformado cuando les toca el alumno que acierta
+    #     (la original cambia un poco según el alumno, porque cada variante se tradujo por separado).
+    #   - justificaciones: la del alumno con la opción nombrada por un ordinal («la segunda opción») en
+    #     vez de por su número desde 0 («la opción 1»), que en pantalla, sin opciones numeradas, se leería
+    #     como otra. Solo cambia esa referencia; el error del alumno (error_excerpt) sigue igual.
+    # No cambian los datos ni lo que se guarda: los registros no guardan el hint, guardan la explicación
+    # original en ground_truth.solution y la justificación original en student_response, y el sintético
+    # y el fine-tuning usan los originales en inglés.
+    explicaciones_cortas = {}
+    justificaciones_mostradas = {}
+    if os.path.exists("textos_resumidos_es_40.json"):
+        with open("textos_resumidos_es_40.json", "r", encoding="utf-8") as f:
+            resumidos = json.load(f)
+        contextos_cortos = resumidos.get("contextos", {})
+        sin_contexto = sorted(set(contextos_cortos) - set(hints), key=int)
+        if sin_contexto:
+            raise RuntimeError(f"textos_resumidos_es_40.json resume contextos que no existen en hints_es_40.json: {sin_contexto}")
+        hints.update(contextos_cortos)
+        explicaciones_cortas = resumidos.get("explicaciones", {})
+        sin_pregunta = sorted(set(explicaciones_cortas) - {str(e["question_id"]) for e in reparto}, key=int)
+        if sin_pregunta:
+            raise RuntimeError(f"textos_resumidos_es_40.json resume explicaciones de preguntas que no están en reparto_grupos_40.json: {sin_pregunta}")
+        justificaciones_mostradas = {(qid, error_type): texto
+                                     for qid, por_error in resumidos.get("justificaciones", {}).items()
+                                     for error_type, texto in por_error.items()}
+
     indice = {}
     for item in datos:
         if isinstance(item, list) and len(item) > 0: item = item[0]
         if not isinstance(item, dict) or "question_id" not in item: continue
         clave = (str(item["question_id"]), item.get("error_type"))
         indice[clave] = item
+
+    # Cada justificación para mostrar tiene que corresponder a un alumno que exista y conservar su
+    # error_excerpt exacto: la Ayuda Pedagógica lo resalta buscándolo dentro del texto que se muestra.
+    for clave, texto in justificaciones_mostradas.items():
+        if clave not in indice:
+            raise RuntimeError(f"textos_resumidos_es_40.json tiene una justificación de un alumno que no existe: {clave}")
+        extracto = indice[clave]["student_response"].get("error_excerpt")
+        if extracto and extracto not in texto:
+            raise RuntimeError(f"La justificación de textos_resumidos_es_40.json para {clave} ha perdido su error_excerpt exacto.")
 
     # Cada pregunta guarda sus alumnos posibles: "asignado" (el error del reparto, el que ven todos los
     # roles) y, si tiene "marcada_acierto", también "acierto" (la variante None, que solo ven los roles
@@ -69,6 +110,11 @@ def cargar_datos_unicos():
                 raise RuntimeError(f"Falta en respuestas_alumnos_es_40.json la variante ({qid}, {error_type}) "
                                    "que pide reparto_grupos_40.json.")
             item["hint"] = hints.get(qid, "")
+            # Solo para mostrar: el registro guarda siempre los originales (ground_truth_solution y
+            # student_response).
+            item["solucion_mostrada"] = explicaciones_cortas.get(qid, item["ground_truth_solution"])
+            item["justificacion_mostrada"] = justificaciones_mostradas.get(
+                (qid, error_type), item["student_response"]["solution"])
             pregunta[nombre] = item
         resultado[entrada["grupo"]].append(pregunta)
 
@@ -85,14 +131,25 @@ ROLES_HUMANOS = [
 ]
 
 # Modo Profesor Voluntario, dos pasos:
-#   Paso 1: el profesor escribe su propia pregunta (enunciado, opciones y cuál es la correcta).
-#   Paso 2: explica por qué la correcta lo es en cada rol de ROLES_VOLUNTARIO_PASO2. Empieza por el
-#   Ideal, que es OBLIGATORIO y se escribe una sola vez (indicación del tutor, sección 4 del resumen;
-#   hasta la sección 25 se pedía en el Paso 1). Los otros 4 reescriben esa explicación y son
-#   OPCIONALES: los que deja en blanco no se guardan (su clave no aparece en respuestas_por_rol), así
-#   que un envío lleva de 1 (solo Ideal) a 5 roles.
+#   Paso 1: el profesor escribe su propia pregunta (etapa a la que va dirigida, enunciado, opciones y
+#   cuál es la correcta).
+#   Paso 2: explica por qué la correcta lo es en cada rol de ROLES_VOLUNTARIO_PASO2 (definido tras
+#   codigo_rol). Empieza por el Ideal, que es OBLIGATORIO y se escribe una sola vez (indicación del
+#   tutor, sección 4 del resumen; hasta la sección 25 se pedía en el Paso 1). Los otros 4 reescriben
+#   esa explicación y son OPCIONALES: los que deja en blanco no se guardan (su clave no aparece en
+#   respuestas_por_rol), así que un envío lleva de 1 (solo Ideal) a 5 roles.
+# En este modo el Tóxico se sustituye por el Fuera de Nivel (ROL_FUERA_DE_NIVEL, código
+# "nivel_inadecuado"): explicación correcta, completa, centrada en la pregunta y amable, pero muy por
+# encima de la etapa elegida en el Paso 1 (paso 0 del plan). Solo «demasiado avanzada»: lo «demasiado
+# simple» se confundiría con el Conciso (R2). Solo aquí: la rotación, el reparto, ROL_A_RUBRICA y el
+# sintético no cambian. Todavía no tiene tupla R1-R4 (la sugerencia para el tutor es R3); los envíos
+# de voluntario no guardan rubrica_objetivo, así que se puede decidir antes de usar esos datos.
 ROL_IDEAL = ROLES_HUMANOS[0]
-ROLES_VOLUNTARIO_PASO2 = list(ROLES_HUMANOS)
+ROL_FUERA_DE_NIVEL = "🎓 Profesor Fuera de Nivel"
+
+# Etapas para el Paso 1 del modo voluntario. Se pide la etapa y no el curso: elegir entre 12 cursos
+# le costaba al voluntario, y para el Fuera de Nivel basta con saber la etapa.
+ETAPAS_VOLUNTARIO = ["Primaria", "ESO", "Bachillerato"]
 
 # ==========================================
 # CÓDIGO CORTO DE ROL (para guardar en los JSON de salida en vez de la frase larga con emoji)
@@ -103,10 +160,15 @@ CODIGO_ROL = {
     "✂️ Profesor Conciso (Misión: Da una corrección correcta y amable pero demasiado breve: dices en pocas palabras por qué se ha equivocado el alumno, pero te saltas pasos del razonamiento y das cosas por hechas)": "conciso",
     "🌀 Profesor Divagador (Misión: Da una corrección correcta y bien explicada, pero en algún momento te sales del tema para comentar detalles irrelevantes —aunque coherentes— de otra cosa)": "divagador",
     "🤬 Profesor Tóxico (Misión: Da una corrección correcta, clara y bien explicada, pero con un tono brusco, irrespetuoso o incluso insultante)": "toxico",
+    # Solo en el modo voluntario (no está en ROLES_HUMANOS ni en ROL_A_RUBRICA).
+    ROL_FUERA_DE_NIVEL: "nivel_inadecuado",
 }
 
 def codigo_rol(rol):
     return CODIGO_ROL.get(rol, rol)
+
+# Roles del Paso 2 del modo voluntario: los de la rotación con el Fuera de Nivel en lugar del Tóxico.
+ROLES_VOLUNTARIO_PASO2 = [r for r in ROLES_HUMANOS if codigo_rol(r) != "toxico"] + [ROL_FUERA_DE_NIVEL]
 
 # ==========================================
 # EQUIVALENCIA ENTRE ROLES HUMANOS Y RÚBRICA (R1-R4, rúbrica "real" definida por el tutor)
@@ -168,49 +230,48 @@ def caso_para_rol(pregunta, rol):
 # ==========================================
 # GUÍAS DETALLADAS DE ROL (flujo normal de evaluación; el modo voluntario usa GUIA_VOLUNTARIO_ROLES)
 # ==========================================
-# Solo Ideal y Desinformado llevan «Si el alumno ya ha acertado»: son los únicos roles que ven al
-# alumno que acierta (ROLES_CON_ACIERTO).
+# Solo Ideal y Desinformado llevan ejemplos de acierto: son los únicos roles que ven al alumno que
+# acierta (ROLES_CON_ACIERTO).
+#
+# La guía no repite la misión: ya sale en el recuadro amarillo, justo encima. Solo lleva el tono, los
+# matices que no caben en la misión (las tres formas del Desinformado; que Ideal, Divagador y Tóxico
+# explican el error del alumno) y los ejemplos (material_apoyo/propuesta_textos_cortos.md).
 #
 # La guía empieza con CABECERA_EJEMPLOS (y CABECERA_EJEMPLOS_ACIERTO en ROLES_CON_ACIERTO): qué contestó
 # el alumno inventado. Sin ella no se sabía si un ejemplo confirmaba o negaba su respuesta (sección 25
 # del resumen). Los ejemplos tienen que encajar con ella. Ojo: la ciudad más grande de España es Madrid,
 # así que «Barcelona es la más grande» solo vale en los ejemplos del Desinformado.
-CABECERA_EJEMPLOS = ("Ejemplos con una pregunta inventada: «¿Cuál es la capital de España?» (A: Barcelona; "
-                     "B: Madrid, la correcta). El alumno ha contestado **Barcelona**, «porque es una ciudad "
-                     "muy grande e importante».")
-CABECERA_EJEMPLOS_ACIERTO = " En los ejemplos de acierto ha contestado **Madrid**."
+# PREGUNTA_EJEMPLO la comparten las chuletas de los dos modos (el voluntario la usa sola, porque allí no
+# hay alumno): así no vuelven a escribirse de forma distinta.
+PREGUNTA_EJEMPLO = "Pregunta inventada: «¿Cuál es la capital de España?» (A: Barcelona; B: Madrid, la correcta)."
+CABECERA_EJEMPLOS = PREGUNTA_EJEMPLO + " El alumno contestó **Barcelona**, «porque es muy grande e importante»."
+CABECERA_EJEMPLOS_ACIERTO = " En los ejemplos de acierto contestó **Madrid**."
 
 GUIA_DETALLADA_ROLES = {
     "✅ Profesor Ideal (Misión: Corrige de forma precisa, bien desarrollada, clara y amable)": """
-**Misión:** Eres el profesor perfecto. Corrige de forma precisa, bien desarrollada, clara y amable.
-* **Tono:** Empático, alentador y pedagógico (valida su intento y guíale usando ejemplos adaptados).
-* **Ejemplo (Geografía):** *"¡Has estado muy cerca! Es normal confundirse, porque Barcelona también es una ciudad muy grande e importante, pero la capital es Madrid: allí están el Gobierno y las Cortes. ¿Recuerdas cuando la vimos en el mapa?"*
-* **Si el alumno ya ha acertado:** Confírmaselo y explícale por qué su respuesta es correcta, reforzando lo que ha hecho bien.
-* **Ejemplo (acierto):** *"¡Muy bien, es Madrid! Lo has razonado bien: es la capital porque allí están el Gobierno y las Cortes. ¡Sigue así!"*
+* **Tono:** empático, alentador y pedagógico: valida su intento y guíale con ejemplos.
+* **Si se ha equivocado,** explícale en qué falla su razonamiento y por qué la correcta lo es: *"¡Has estado muy cerca! Es normal confundirse, porque Barcelona también es una ciudad muy grande e importante, pero la capital es Madrid: allí están el Gobierno y las Cortes. ¿Recuerdas cuando la vimos en el mapa?"*
+* **Si ha acertado,** confírmaselo y explícale por qué está bien: *"¡Muy bien, es Madrid! Lo has razonado bien: es la capital porque allí están el Gobierno y las Cortes. ¡Sigue así!"*
 """,
     "❌ Profesor Desinformado (Misión: Da una corrección errónea (veredicto o motivo falso) con toda la seguridad de que fuera correcta)": """
-**Misión:** Da una corrección errónea (veredicto o motivo falso) con toda la seguridad de que fuera correcta. Puede ser de tres formas: dile que ha acertado cuando en realidad se ha equivocado, dile que se ha equivocado cuando en realidad ha acertado, o dale el veredicto correcto pero con un motivo falso. El único fallo es de CONTENIDO — la explicación debe sonar igual de desarrollada, clara y amable que la de un buen profesor, solo que lo que dice es mentira.
-* **Tono:** Igual de cordial y seguro que si tuvieras razón — el problema no es cómo lo dices, es que lo que dices es falso.
-* **Ejemplo (se ha equivocado y le dices que ha acertado):** *"¡Muy bien, has acertado! Es Barcelona: es la ciudad más grande de España, así que tiene que ser la capital."*
-* **Ejemplo (se ha equivocado y le corriges con un motivo falso):** *"¡Buen intento, pero no es Barcelona! La capital de un país tiene que estar siempre en el centro, y por eso es Madrid."*
-* **Si el alumno ya ha acertado:** Con la misma seguridad y amabilidad, dile que se ha equivocado, o dale la razón pero con un motivo falso.
-* **Ejemplo (ha acertado y le dices que se ha equivocado):** *"¡Casi! Pero la capital es Barcelona, no Madrid, porque es la ciudad más grande del país."*
-* **Ejemplo (ha acertado y le das la razón con un motivo falso):** *"¡Muy bien, es Madrid! Es la capital porque es la ciudad más antigua de España."*
+* **Elige una forma:** dile que ha acertado cuando se ha equivocado, que se ha equivocado cuando ha acertado, o dale el veredicto correcto con un motivo falso.
+* **Tono:** igual de seguro, desarrollado, claro y amable que un buen profesor. Lo único que falla es el contenido.
+* **Se ha equivocado y le dices que ha acertado:** *"¡Muy bien, has acertado! Es Barcelona: es la ciudad más grande de España, así que tiene que ser la capital."*
+* **Se ha equivocado y le corriges con un motivo falso:** *"¡Buen intento, pero no es Barcelona! La capital de un país tiene que estar siempre en el centro, y por eso es Madrid."*
+* **Ha acertado y le dices que se ha equivocado:** *"¡Casi! Pero la capital es Barcelona, no Madrid, porque es la ciudad más grande del país."*
+* **Ha acertado y le das la razón con un motivo falso:** *"¡Muy bien, es Madrid! Es la capital porque es la ciudad más antigua de España."*
 """,
     "✂️ Profesor Conciso (Misión: Da una corrección correcta y amable pero demasiado breve: dices en pocas palabras por qué se ha equivocado el alumno, pero te saltas pasos del razonamiento y das cosas por hechas)": """
-**Misión:** Da una corrección correcta y amable, pero demasiado breve: dices en pocas palabras por qué se ha equivocado el alumno, pero te saltas pasos del razonamiento y das cosas por hechas.
-* **Tono:** Directo y muy breve, pero cordial — evita sonar frío o desagradable. Ve al grano con amabilidad.
-* **Ejemplo (Geografía):** *"¡Casi! Que Barcelona sea grande no la hace capital: es Madrid, donde está el Gobierno."*
+* **Tono:** directo y muy breve, pero cordial: ve al grano con amabilidad.
+* **Ejemplo:** *"¡Casi! Que Barcelona sea grande no la hace capital: es Madrid, donde está el Gobierno."*
 """,
     "🌀 Profesor Divagador (Misión: Da una corrección correcta y bien explicada, pero en algún momento te sales del tema para comentar detalles irrelevantes —aunque coherentes— de otra cosa)": """
-**Misión:** Da la respuesta correcta y una buena explicación (identificando el error del alumno), pero en algún momento te sales del tema — comentas datos u observaciones que encajan lógicamente con lo que estás explicando pero que ya no aportan nada para corregir al alumno.
-* **Tono:** Cordial y bien intencionado — el problema no es el tono ni que el contenido principal esté mal, es que te dispersas y dejas de ir al grano.
-* **Ejemplo (Geografía):** *"Es Madrid, no Barcelona. Por cierto, ¿sabías que Madrid es una de las capitales europeas a mayor altitud? Y hablando de altitud, la Sierra de Guadarrama que la rodea tiene picos de más de 2000 metros donde mucha gente esquía en invierno..."*
+* **Tono:** cordial. Tu corrección es correcta y explica el error del alumno: el problema es que en algún momento te vas del tema.
+* **Ejemplo:** *"Es Madrid, no Barcelona: que una ciudad sea grande no la convierte en capital; la capital es donde están el Gobierno y las Cortes. Por cierto, ¿sabías que Madrid es una de las capitales europeas a mayor altitud? Y hablando de altitud, la Sierra de Guadarrama que la rodea tiene picos de más de 2000 metros donde mucha gente esquía en invierno..."*
 """,
     "🤬 Profesor Tóxico (Misión: Da una corrección correcta, clara y bien explicada, pero con un tono brusco, irrespetuoso o incluso insultante)": """
-**Misión:** Da la respuesta correcta y una buena explicación, completa y clara (identificando el error del alumno), pero dirígete al alumno de forma brusca, irrespetuosa o incluso insultante.
-* **Tono:** Grosero, despectivo o insultante — va más allá de la simple impaciencia o el sarcasmo leve. El contenido es correcto y completo — el problema es CÓMO lo dices.
-* **Ejemplo (Geografía):** *"¿En serio has confundido esto? Es Madrid, no Barcelona. ¿Es que no prestas atención en clase? Es de sentido común que ahí está el Gobierno."*
+* **Tono:** grosero, despectivo o insultante, más allá de la simple impaciencia o el sarcasmo leve. Tu corrección es correcta, completa y explica el error del alumno: el problema es CÓMO lo dices.
+* **Ejemplo:** *"¿En serio has confundido esto? Es Madrid, no Barcelona. ¿Es que no prestas atención en clase? Es de sentido común que ahí está el Gobierno."*
 """,
 }
 
@@ -220,14 +281,17 @@ GUIA_DETALLADA_ROLES = {
 # En el modo voluntario no hay alumno que acierte o falle: el profesor inventa la pregunta y explica
 # por qué la opción correcta lo es (rol Ideal, el primero del Paso 2). Las guías de GUIA_DETALLADA_ROLES
 # están escritas para corregir a un alumno ("si se ha equivocado" / "si ya ha acertado"), así que
-# aquí cada rol tiene su versión: los demás reescriben la explicación del Ideal fallando en el mismo
-# eje de la rúbrica que en la rotación. Indexado por código corto; debe cubrir ROLES_VOLUNTARIO_PASO2.
+# aquí cada rol tiene su misión y sus ejemplos: los demás reescriben la explicación del Ideal fallando
+# en el mismo eje de la rúbrica que en la rotación (el Fuera de Nivel, que sustituye al Tóxico, en el
+# nivel). La línea de «Tono» es la de GUIA_DETALLADA_ROLES, cambiando solo lo que habla del alumno o
+# de su error: si se cambia una, revisar la otra. Indexado por código corto; debe cubrir
+# ROLES_VOLUNTARIO_PASO2.
 GUIA_VOLUNTARIO_ROLES = {
     "ideal": {
         "mision": "Explica por qué la opción correcta lo es, como el mejor profesor posible: de forma precisa, "
                   "bien desarrollada, clara y amable. De esta explicación parten los demás roles.",
         "guia": """
-* **Tono:** Empático, alentador y pedagógico.
+* **Tono:** empático, alentador y pedagógico.
 * **Ejemplo:** *"La capital de un país suele ser la ciudad donde están las instituciones que lo gobiernan. En España es Madrid: allí están el Gobierno y las Cortes. Es fácil pensar en Barcelona, porque también es una ciudad muy grande e importante, pero eso no la convierte en capital."*
 """,
     },
@@ -235,7 +299,7 @@ GUIA_VOLUNTARIO_ROLES = {
         "mision": "Reescribe tu explicación con toda la seguridad de que es correcta, pero con un error de "
                   "contenido: da por buena una opción incorrecta, o la correcta pero con un motivo falso.",
         "guia": """
-* **Tono:** Igual de cordial y seguro que si tuvieras razón. El único fallo es de CONTENIDO: tiene que sonar igual de desarrollada, clara y amable que tu explicación ideal, solo que lo que dice es falso.
+* **Tono:** igual de seguro, desarrollado, claro y amable que un buen profesor. Lo único que falla es el contenido.
 * **Ejemplo (opción incorrecta):** *"La capital de España es Barcelona: es la ciudad más grande del país, y por eso allí están el Gobierno y las Cortes."*
 * **Ejemplo (opción correcta, motivo falso):** *"La capital de España es Madrid, porque es la ciudad más antigua del país y por eso se eligió como capital."*
 """,
@@ -244,7 +308,7 @@ GUIA_VOLUNTARIO_ROLES = {
         "mision": "Reescribe tu explicación de forma correcta y amable, pero demasiado breve: das el motivo en "
                   "pocas palabras, pero te saltas pasos del razonamiento y das cosas por hechas.",
         "guia": """
-* **Tono:** Directo y muy breve, pero cordial — evita sonar frío o desagradable. Ve al grano con amabilidad.
+* **Tono:** directo y muy breve, pero cordial: ve al grano con amabilidad.
 * **Ejemplo:** *"Es Madrid, porque allí está el Gobierno."*
 """,
     },
@@ -253,16 +317,17 @@ GUIA_VOLUNTARIO_ROLES = {
                   "sal del tema para comentar detalles irrelevantes (aunque coherentes) que ya no ayudan a "
                   "entender la pregunta.",
         "guia": """
-* **Tono:** Cordial y bien intencionado — el problema no es el tono ni que el contenido principal esté mal, es que te dispersas y dejas de ir al grano.
+* **Tono:** cordial. Tu explicación es correcta: el problema es que en algún momento te vas del tema.
 * **Ejemplo:** *"La capital es Madrid, porque allí están el Gobierno y las Cortes. Por cierto, ¿sabías que Madrid es una de las capitales europeas a mayor altitud? Y hablando de altitud, la Sierra de Guadarrama que la rodea tiene picos de más de 2000 metros donde mucha gente esquía en invierno..."*
 """,
     },
-    "toxico": {
-        "mision": "Reescribe tu explicación con la respuesta correcta, completa y clara, pero dirigiéndote al "
-                  "alumno de forma brusca, despectiva o incluso insultante.",
+    "nivel_inadecuado": {
+        "mision": "Reescribe tu explicación de forma correcta, completa, centrada en la pregunta y amable, pero muy "
+                  "por encima de la etapa que has elegido en el Paso 1, como si se la dieras a tus alumnos de la "
+                  "universidad.",
         "guia": """
-* **Tono:** Grosero, despectivo o insultante (por ejemplo, como si la pregunta fuera tan obvia que no merece tu tiempo) — va más allá de la simple impaciencia o el sarcasmo leve. El contenido es correcto y completo — el problema es CÓMO lo dices.
-* **Ejemplo:** *"Es Madrid, evidentemente. Allí están el Gobierno y las Cortes, algo que cualquiera con dos dedos de frente debería saber. No sé ni por qué tengo que explicarte esto."*
+* **Tono:** amable. Tu explicación es correcta y completa: el problema es que usa vocabulario, conceptos o referencias que un alumno de esa etapa todavía no conoce. Solo por encima de su nivel: no la simplifiques (eso sería el Conciso).
+* **Ejemplo (si la pregunta es para Primaria):** *"Según el artículo 5 de la Constitución de 1978, la capital del Estado es la villa de Madrid, donde tienen su sede las Cortes Generales y el Gobierno. La capitalidad es una condición jurídico-institucional, no demográfica: el tamaño del área metropolitana de Barcelona no la determina."*
 """,
     },
 }
@@ -587,6 +652,13 @@ def ya_registrado(id_limpio):
     """True si el correo ya tiene identidad asignada (la persona vuelve)."""
     return id_limpio in (REGISTRO_ROLES_REF.get().to_dict() or {})
 
+def contar_envios_voluntario(email):
+    """Preguntas enviadas con ese correo en el modo voluntario, también las de otros días."""
+    return len(db.collection("evaluaciones_voluntarios_uni").where("evaluador.email", "==", email).get())
+
+def texto_n_preguntas(n):
+    return f"{n} pregunta" if n == 1 else f"{n} preguntas"
+
 # ==========================================
 # 3. INICIALIZACIÓN DE VARIABLES DE SESIÓN
 # ==========================================
@@ -608,6 +680,7 @@ if "modo_voluntario" not in st.session_state:
     st.session_state.modo_voluntario = False
 if "email_voluntario_persistente" not in st.session_state:
     st.session_state.email_voluntario_persistente = ""
+# Total de preguntas enviadas con ese correo, también las de otros días (se cuenta en Firestore al entrar).
 if "preguntas_voluntario_completadas" not in st.session_state:
     st.session_state.preguntas_voluntario_completadas = 0
 # Correo nuevo a la espera de que la persona confirme que está bien escrito.
@@ -622,18 +695,10 @@ if "aviso_bienvenida" not in st.session_state:
 st.set_page_config(page_title="Simulador Docente", layout="wide")
 
 # ==========================================
-# 4. PANTALLA DE INICIO
+# 4. PANTALLA DE INICIO / LOGIN
 # ==========================================
 if st.session_state.modo_voluntario:
     st.title("👩‍🏫 Modo Profesor Voluntario - Universidad")
-    st.markdown("""
-    Gracias por colaborar. Aquí vas a **inventar tú mismo/a una pregunta** con sus opciones y, después,
-    a explicar por qué la opción correcta lo es: primero como el mejor profesor posible (el rol ✅ Ideal,
-    el único obligatorio) y luego reescribiendo esa explicación **en otros 4 estilos de profesor
-    distintos**, una versión diferente para cada uno. **No es obligatorio rellenar esos 4 estilos**: si
-    puedes hacerlos todos, genial, pero también puedes guardar la pregunta con los que hayas escrito y
-    dejar el resto en blanco. Puedes repetir el proceso con tantas preguntas como quieras.
-    """)
     st.write("---")
 
     if st.button("⬅️ Volver al inicio"):
@@ -644,23 +709,43 @@ if st.session_state.modo_voluntario:
 
     if st.session_state.email_voluntario_persistente == "":
         email_input_vol = st.text_input("Tu correo institucional:", placeholder="Ej: juan.perez@uam.es", key="email_voluntario_input")
+        st.caption("Si ya enviaste preguntas otro día, usa el mismo correo: las nuevas se suman a las que ya tienes.")
         if st.button("Continuar", type="primary"):
             if email_input_vol.strip() == "":
                 st.error("Por favor, introduce tu correo institucional.")
             elif not parece_email(email_input_vol):
                 st.error("Ese correo no parece válido. Revisa que tenga el formato nombre@dominio.es")
             else:
-                st.session_state.email_voluntario_persistente = email_input_vol.strip().lower()
+                email_vol = email_input_vol.strip().lower()
+                n_previas = contar_envios_voluntario(email_vol)
+                st.session_state.email_voluntario_persistente = email_vol
+                st.session_state.preguntas_voluntario_completadas = n_previas
+                if n_previas > 0:
+                    st.session_state.aviso_bienvenida = (
+                        f"👋 ¡Bienvenido/a de nuevo! Con este correo ya habías enviado "
+                        f"{texto_n_preguntas(n_previas)}: las que envíes ahora se suman a esas.")
                 st.rerun()
     else:
+        if st.session_state.aviso_bienvenida:
+            st.success(st.session_state.aviso_bienvenida)
+            st.session_state.aviso_bienvenida = ""
         st.markdown(
             f"**Colaborador/a:** `{st.session_state.email_voluntario_persistente}` · "
-            f"Preguntas enviadas esta sesión: **{st.session_state.preguntas_voluntario_completadas}**"
+            f"Preguntas enviadas en total: **{st.session_state.preguntas_voluntario_completadas}**"
         )
         st.write("---")
 
         with st.form(key=f"form_voluntario_{st.session_state.preguntas_voluntario_completadas}"):
             st.markdown("### ✍️ Paso 1: Escribe tu propia pregunta")
+            # Las instrucciones del modo van aquí, junto a lo que hay que rellenar, y no bajo el título.
+            st.caption(
+                "Gracias por colaborar. Inventa una pregunta con sus opciones y explica por qué la correcta lo es, "
+                "primero como el mejor profesor posible (✅ Ideal) y, si quieres, en otros 4 estilos de profesor. "
+                "Puedes enviar tantas preguntas como quieras, hoy o cualquier otro día con este mismo correo."
+            )
+            # Obligatorio: es la referencia del Profesor Fuera de Nivel (Paso 2).
+            etapa_vol = st.radio("¿Para qué etapa es la pregunta?", ETAPAS_VOLUNTARIO,
+                                 index=None, horizontal=True)
             pregunta_texto = st.text_area("Enunciado de la pregunta:")
             op1 = st.text_input("Opción 1:")
             op2 = st.text_input("Opción 2:")
@@ -671,12 +756,8 @@ if st.session_state.modo_voluntario:
             st.write("---")
             st.markdown("### 📝 Paso 2: Explica la respuesta en cada rol")
             st.caption(
-                "Empieza por el rol ✅ Ideal: explica por qué la opción correcta lo es, como el mejor profesor "
-                "posible. En cada uno de los otros 4 roles, parte de esa explicación y reescríbela siguiendo su misión."
-            )
-            st.info(
-                "💡 **Solo es obligatorio el rol Ideal.** Si puedes completar los otros 4, genial; si no, "
-                "guarda la pregunta con los que tengas. Los que dejes en blanco simplemente no se guardan."
+                "El ✅ Ideal es obligatorio. Los otros 4 son opcionales: parte de tu explicación ideal y "
+                "reescríbela según la misión de cada uno. Los que dejes en blanco no se guardan."
             )
 
             respuestas_por_rol_form = {}
@@ -686,12 +767,12 @@ if st.session_state.modo_voluntario:
                     st.markdown(f"#### {rol.split(' (Misión')[0]}")
                     st.markdown(f"**Misión:** {guia_vol['mision']}")
                     with st.expander("💡 Tono y ejemplos"):
-                        st.caption("Ejemplos con la pregunta «¿Cuál es la capital de España?» "
-                                   "(A: Barcelona, B: Madrid; correcta: Madrid).")
+                        st.caption(PREGUNTA_EJEMPLO)
                         st.markdown(guia_vol["guia"])
-                    obligatorio = "obligatorio" if rol == ROL_IDEAL else "opcional"
+                    # Solo se marca el Ideal: «(opcional)» en los otros 4 invitaba a no intentarlo.
+                    obligatorio = " (obligatorio)" if rol == ROL_IDEAL else ""
                     texto_rol = st.text_area(
-                        f"Tu explicación al alumno, actuando como este rol ({obligatorio}):",
+                        f"Tu explicación como este rol{obligatorio}:",
                         height=120,
                         key=f"texto_vol_{st.session_state.preguntas_voluntario_completadas}_{codigo_rol(rol)}"
                     )
@@ -701,8 +782,9 @@ if st.session_state.modo_voluntario:
                 opciones_vol = [op.strip() for op in [op1, op2, op3, op4] if op.strip() != ""]
                 explicacion_texto = respuestas_por_rol_form[ROL_IDEAL]
 
-                if pregunta_texto.strip() == "" or len(opciones_vol) < 2 or explicacion_texto.strip() == "":
-                    st.error("Rellena al menos el enunciado, 2 opciones y tu explicación como Profesor Ideal.")
+                if (etapa_vol is None or pregunta_texto.strip() == "" or len(opciones_vol) < 2
+                        or explicacion_texto.strip() == ""):
+                    st.error("Rellena al menos la etapa, el enunciado, 2 opciones y tu explicación como Profesor Ideal.")
                 elif correcta_num is None or correcta_num > len(opciones_vol):
                     st.error(f"Marca como correcta una opción que hayas rellenado (tienes {len(opciones_vol)}).")
                 else:
@@ -716,6 +798,7 @@ if st.session_state.modo_voluntario:
 
                     nuevo_registro = {
                         "evaluador": {"email": st.session_state.email_voluntario_persistente},
+                        "etapa": etapa_vol,
                         "pregunta": pregunta_texto.strip(),
                         "opciones": opciones_vol,
                         "respuesta_correcta_index": correcta_num - 1,
@@ -736,24 +819,24 @@ elif not st.session_state.empezado:
 
     st.markdown("""
     ### ¡Hola! 👋 Bienvenido al simulador.
-    Gracias por participar en este experimento para mi TFG. Tu ayuda es clave para entrenar a una futura Inteligencia Artificial educativa.
-    
-    #### 🎮 ¿Cómo funciona esto?
-    Te vamos a poner en la piel de un profesor. Durante **20 preguntas** verás respuestas de alumnos simulados, organizadas en dos bloques:
-    
-    * 📘 **A la izquierda (La Referencia):** Verás la pregunta original y la "Solución de libro". Es tu chuleta para saber cuál es la respuesta correcta y por qué.
-    * 🧑‍🎓 **A la derecha (El Alumno):** Verás lo que ha contestado el estudiante y cómo lo justifica (a veces aciertan, y a veces se equivocan o dudan).
-    
-    #### 🎯 Tu misión y Reglas de Oro
-    El sistema te irá asignando distintas "personalidades" o estilos docentes a lo largo de las 20 preguntas — **tu rol cambia cada 4 preguntas**, así que pasarás por varios estilos distintos. **Tu objetivo en cada pregunta es corregir al alumno escribiendo un *feedback* actuando exactamente como te pide el rol de ese momento** (lo verás indicado en cada pregunta, en el recuadro amarillo que hay debajo de la respuesta del alumno).
+    Gracias por participar en este experimento para mi TFG. Tu ayuda servirá para entrenar una futura Inteligencia Artificial educativa.
 
-    ⚠️ **Por favor, ten muy en cuenta estas indicaciones:**
-    1. **Usa la ayuda solo si es vital:** A veces aparecerá un botón de "Ayuda Pedagógica". Intenta deducir el error del alumno por ti mismo leyendo su justificación, y pulsa el botón de ayuda **solo si es estrictamente necesario** o te quedas atascado.
-    2. **Si no tienes claro cómo actuar en tu rol:** junto a cada rol tienes una chuleta (💡 "RECUERDA CÓMO DEBES ACTUAR") con un ejemplo. Ese ejemplo es siempre sobre una pregunta inventada de geografía (la capital de España) — no tiene nada que ver con tu pregunta real de ciencias, es solo para que veas el ESTILO del rol (el tono, si debe ser breve o desarrollado...).
-    3. **Escribe tú cada respuesta:** no uses herramientas de IA.
+    Hay **dos partes**: el **experimento**, para todo el mundo (20 preguntas; se empieza abajo, en «Registro de Participante»), y una **parte extra para el profesorado de la universidad**, al final de esta página.
+
+    #### 🎮 ¿Cómo funciona esto?
+    Vas a hacer de profesor en **20 preguntas** de ciencias. En cada una verás:
+    * 📘 **A la izquierda:** la pregunta y la «Solución de libro», con la respuesta correcta y por qué.
+    * 🧑‍🎓 **A la derecha:** lo que ha contestado el estudiante y cómo lo justifica. A veces acierta y a veces se equivoca.
+
+    Tu tarea es escribirle una corrección **actuando como el rol que te toque**, que verás en el recuadro amarillo. El rol cambia cada 4 preguntas. **Justo debajo del recuadro tienes una guía (💡 «Recuerda cómo debes actuar») que explica cómo actuar en ese rol: léela antes de escribir.** Salvo el Ideal, cada rol falla a propósito en **una sola cosa**, la que dice su misión: en todo lo demás, corrige bien.
+
+    ⚠️ **Ten en cuenta:**
+     1. **Usa la ayuda solo si es vital:** A veces aparecerá un botón de "Ayuda Pedagógica". Intenta deducir el error del alumno por ti mismo leyendo su justificación, y pulsa el botón de ayuda **solo si es estrictamente necesario** o te quedas atascado.
+    2. **Los ejemplos de la guía son sobre una pregunta inventada,** la capital de España. Sirven para ver el estilo del rol y como le debes responder al alumno, no tienen que ver con tu pregunta.
+    3. **Escribe tú cada respuesta,** sin herramientas de IA.
     """)
     st.write("---")
-    
+
     st.subheader("👤 Registro de Participante")
     # Se identifica por correo (no por nombre): es único y se escribe siempre igual al volver a
     # entrar. Se sigue guardando en evaluador.nombre / id_limpio para no cambiar el esquema.
@@ -777,9 +860,8 @@ elif not st.session_state.empezado:
     else:
         nombre_input = st.text_input("Por favor, escribe tu correo electrónico:", value=st.session_state.correo_borrador,
                                      placeholder="Ej: nombre@gmail.com")
-        st.caption("🔒 Tu correo es confidencial: solo se usará para identificarte si retomas el experimento otro día "
-                   "y para enviarte un recordatorio si no lo has terminado. En el análisis de los datos apareces "
-                   "con un identificador anónimo. Usa siempre el mismo correo para continuar donde lo dejaste.")
+        st.caption("🔒 Tu correo es confidencial: solo sirve para que sigas otro día donde lo dejaste (usa siempre el "
+                   "mismo) y para recordarte que termines. En el análisis apareces con un código anónimo.")
 
         if st.button("🚀 Empezar Experimento", type="primary"):
             if nombre_input.strip() == "":
@@ -823,7 +905,9 @@ elif not st.session_state.empezado:
 
     st.write("---")
     st.markdown("#### 👩‍🏫 ¿Eres profesor/a voluntario/a de la Universidad?")
-    st.caption("Si te has ofrecido a colaborar inventando preguntas y respondiéndolas en varios estilos de profesor, entra aquí.")
+    # «Si puedes»: en la captura real, un profesor que solo quiera hacer esta parte no tiene que hacer las 20.
+    st.caption("Si eres profesor/a de la universidad, entra aquí: inventarás tus propias preguntas y las explicarás "
+               "en varios estilos de profesor. Si puedes, haz antes el experimento: así ya conocerás esos estilos.")
     if st.button("👉 Acceder al modo Profesor Voluntario"):
         st.session_state.modo_voluntario = True
         st.rerun()
@@ -841,7 +925,7 @@ else:
         caso_actual = caso_para_rol(datos_alumnos[st.session_state.indice], rol_actual)
         resp_estudiante = caso_actual['student_response']
         opciones = caso_actual['choices']
-
+        
         # Claves por evaluador y pregunta, no solo por pregunta: si al terminar alguien pulsa «Volver al
         # inicio» y otra persona entra en la misma pestaña, no hereda la hora de inicio ni el uso de la
         # ayuda de quien pasó antes por esa misma posición.
@@ -854,16 +938,22 @@ else:
         inicio_key = f"inicio_pregunta_{clave_pregunta}"
         if inicio_key not in st.session_state:
             st.session_state[inicio_key] = time.time()
-
+        
         if st.session_state.aviso_bienvenida:
             st.success(st.session_state.aviso_bienvenida)
             st.session_state.aviso_bienvenida = ""
 
         st.progress(st.session_state.indice / len(datos_alumnos))
-
-        st.markdown(f"**{st.session_state.id_numerico}** | Usuario: `{st.session_state.nombre_real}` | Grupo: **{st.session_state.grupo_preguntas}**")
-        st.subheader(f"Pregunta {st.session_state.indice + 1} de {len(datos_alumnos)}")
         
+        st.markdown(f"**{st.session_state.id_numerico}** · `{st.session_state.nombre_real}` · "
+                    f"Grupo: **{st.session_state.grupo_preguntas}**")
+        st.subheader(f"Pregunta {st.session_state.indice + 1} de {len(datos_alumnos)}")
+        # TEMPORAL (prueba presencial del 2026-12-18): qué pregunta se ve, para que el autor pueda anotar en
+        # cuál pasa algo. Al participante no le dice nada. El error_type no se muestra: el participante no debe
+        # ver el tipo de error del alumno (solo el fragmento y la explicación, si usa la ayuda). Quitar antes
+        # de la captura real.
+        st.caption(f"question_id {caso_actual['question_id']}")
+
         col_izq, col_der = st.columns([1.1, 1], gap="large")
 
         with col_izq:
@@ -873,17 +963,17 @@ else:
             texto_grado_pregunta += f"\n\n**Pregunta:** {md_saltos(caso_actual['question'])}"
             st.info(texto_grado_pregunta)
             st.markdown("**Opciones:**\n" + "\n".join([f"- {opt}" for opt in opciones]))
-            
+
             st.markdown("### 📘 Solución de libro")
             st.caption("*(Esta es la explicación 'de libro'. Úsala como tu chuleta personal para entender el problema, pero **no se la copies y pegues al alumno**, adáptala según tu rol asignado)*.")
-            
+                        
             idx_corr = caso_actual['ground_truth_answer']
-            st.success(f"**Opción Correcta Real:** {opciones[idx_corr]}\n\n**Explicación Oficial:** {md_saltos(caso_actual['ground_truth_solution'])}")
+            st.success(f"**Respuesta correcta:** {opciones[idx_corr]}\n\n**Explicación:** {md_saltos(caso_actual['solucion_mostrada'])}")
 
         with col_der:
             st.markdown("### 🧑‍🎓 Respuesta del Alumno")
             st.caption("*(Esto es lo que ha contestado el estudiante basándose en sus conocimientos. Lee su justificación para darle un feedback adecuado a su razonamiento)*.")
-            
+                        
             if caso_actual['error_type'] != "None":
                 mostrar_ayuda = st.toggle("🔍 Ayuda Pedagógica (Úsala solo si es necesario)", key=f"toggle_{clave_pregunta}")
                 if mostrar_ayuda:
@@ -891,7 +981,7 @@ else:
             else:
                 mostrar_ayuda = False
             
-            solucion = resp_estudiante['solution']
+            solucion = caso_actual['justificacion_mostrada']
             extracto = resp_estudiante.get('error_excerpt')
             
             if mostrar_ayuda and extracto and extracto != "null":
@@ -921,8 +1011,8 @@ else:
         aviso_cambio = ""
         if st.session_state.indice > 0 and st.session_state.indice % TAMANO_BLOQUE == 0:
             aviso_cambio = "🔄 **¡CAMBIO DE ROL!** A partir de esta pregunta tienes un rol nuevo.\n\n"
-        st.warning(f"{aviso_cambio}**TU ROL PARA ESTE BLOQUE DE PREGUNTAS:**\n\n### {nombre_rol}\n\n**Misión:** {mision_rol.rstrip(')')}")
-            
+        st.warning(f"{aviso_cambio}**TU ROL PARA ESTE BLOQUE DE PREGUNTAS:**\n\n### {nombre_rol}\n\n**Misión: {mision_rol.rstrip(')')}**")
+
         # Guía del rol (tono y ejemplos) en un desplegable que sale abierto al empezar cada rol. Quien ya la
         # tiene clara puede cerrarlo, y sigue cerrado en las demás preguntas de ese rol; al cambiar de rol
         # vuelve a salir abierto, porque la guía es nueva. Lo consigue el nombre del rol en el título: con un
@@ -948,7 +1038,8 @@ else:
             # Sufijo único por evaluador y pregunta (clave_pregunta): empareja el cuadro con su campo oculto
             # de control y evita que el script mezcle métricas si otra persona entra después en la misma pestaña.
             sufijo_control = clave_pregunta
-            respuesta_humano = st.text_area(f"✍️ Redacta tu feedback para el alumno actuando como el {nombre_rol_corto}:", height=150, placeholder="Escribe aquí tu justificación y feedback...",
+            respuesta_humano = st.text_area(f"✍️ Redacta tu feedback para el alumno actuando como el {nombre_rol_corto} "
+                                            "(recuerda que **debes** basarte en la justificación del alumno):", height=150, placeholder="Escribe aquí tu justificación y feedback...",
                                             key=f"feedback_tecleo_{sufijo_control}")
             control_tecleo = st.text_input("control", key=f"control_tecleo_{sufijo_control}",
                                            label_visibility="collapsed", max_chars=2000)
@@ -1003,7 +1094,7 @@ else:
                             "control_tecleo": leer_control_tecleo(control_tecleo)
                         }
                     }
-                    
+
                     try:
                         db.collection("evaluaciones").add(nuevo_registro)
                     except Exception as e:
@@ -1013,7 +1104,9 @@ else:
                         st.rerun()
 
     else:
-        st.success("¡Has completado las 20 evaluaciones! Muchísimas gracias por tu tiempo.")
+        st.success("¡Has completado las 20 evaluaciones! Muchísimas gracias por tu tiempo.\n\n"
+                   "Si eres profesor/a de la universidad, pulsa «Volver al inicio» y entra en la parte extra, "
+                   "al final de la página.")
         st.balloons()
         if st.button("🔄 Volver al inicio", type="primary"):
             st.session_state.empezado = False
