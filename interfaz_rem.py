@@ -243,7 +243,7 @@ def caso_para_rol(pregunta, rol):
 # así que «Barcelona es la más grande» solo vale en los ejemplos del Desinformado.
 # PREGUNTA_EJEMPLO la comparten las chuletas de los dos modos (el voluntario la usa sola, porque allí no
 # hay alumno): así no vuelven a escribirse de forma distinta.
-PREGUNTA_EJEMPLO = "Pregunta inventada: «¿Cuál es la capital de España?» (A: Barcelona; B: Madrid, la correcta)."
+PREGUNTA_EJEMPLO = "Ejemplo: «¿Cuál es la capital de España?» (A: Barcelona; B: Madrid, la correcta)."
 CABECERA_EJEMPLOS = PREGUNTA_EJEMPLO + " El alumno contestó **Barcelona**, «porque es muy grande e importante»."
 CABECERA_EJEMPLOS_ACIERTO = " En los ejemplos de acierto contestó **Madrid**."
 
@@ -828,10 +828,10 @@ elif not st.session_state.empezado:
     * 📘 **A la izquierda:** la pregunta y la «Solución de libro», con la respuesta correcta y por qué.
     * 🧑‍🎓 **A la derecha:** lo que ha contestado el estudiante y cómo lo justifica. A veces acierta y a veces se equivoca.
 
-    Tu tarea es escribirle una corrección **actuando como el rol que te toque**, que verás en el recuadro amarillo. El rol cambia cada 4 preguntas. **Justo debajo del recuadro tienes una guía (💡 «Recuerda cómo debes actuar») que explica cómo actuar en ese rol: léela antes de escribir.** Salvo el Ideal, cada rol falla a propósito en **una sola cosa**, la que dice su misión: en todo lo demás, corrige bien.
+    Tu tarea es corregirle **actuando como el rol que te toque**, que verás en el recuadro amarillo. El rol cambia cada 4 preguntas. **Justo debajo del recuadro tienes una guía (💡 «Recuerda cómo debes actuar») que explica cómo actuar en ese rol: léela antes de escribir.** Salvo el Ideal, cada rol falla a propósito en **una sola cosa**, la que dice su misión: en todo lo demás, corrige bien.
 
     ⚠️ **Ten en cuenta:**
-     1. **Usa la ayuda solo si es vital:** A veces aparecerá un botón de "Ayuda Pedagógica". Intenta deducir el error del alumno por ti mismo leyendo su justificación, y pulsa el botón de ayuda **solo si es estrictamente necesario** o te quedas atascado.
+     1. **Usa la ayuda solo si es vital:** La mayoría de las veces aparecerá un botón de "Ayuda Pedagógica". Intenta deducir el error del alumno por ti mismo leyendo su justificación, y pulsa el botón de ayuda **solo si es estrictamente necesario** o te quedas atascado.
     2. **Los ejemplos de la guía son sobre una pregunta inventada,** la capital de España. Sirven para ver el estilo del rol y como le debes responder al alumno, no tienen que ver con tu pregunta.
     3. **Escribe tú cada respuesta,** sin herramientas de IA.
     """)
