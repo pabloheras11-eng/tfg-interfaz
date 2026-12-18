@@ -48,7 +48,7 @@ def cargar_datos_unicos():
     #   - contextos y explicaciones: versiones más cortas del contexto y de la explicación oficial
     #     («Solución de libro»). Quitan instrucciones del libro y repeticiones, pero no ningún dato que
     #     usen la pregunta, la explicación oficial o el alumno. La explicación corta es una por pregunta:
-    #     la ven igual todos los roles, también Ideal y Desinformado cuando les toca el alumno que acierta
+    #     la ven igual todos los roles, también el Desinformado cuando le toca el alumno que acierta
     #     (la original cambia un poco según el alumno, porque cada variante se tradujo por separado).
     #   - justificaciones: la del alumno con la opción nombrada por un ordinal («la segunda opción») en
     #     vez de por su número desde 0 («la opción 1»), que en pantalla, sin opciones numeradas, se leería
@@ -131,8 +131,8 @@ ROLES_HUMANOS = [
 ]
 
 # Modo Profesor Voluntario, dos pasos:
-#   Paso 1: el profesor escribe su propia pregunta (etapa a la que va dirigida, enunciado, opciones y
-#   cuál es la correcta).
+#   Paso 1: el profesor escribe su propia pregunta, de una asignatura universitaria (etapa, curso,
+#   carrera o máster, asignatura, enunciado, opciones y cuál es la correcta).
 #   Paso 2: explica por qué la correcta lo es en cada rol de ROLES_VOLUNTARIO_PASO2 (definido tras
 #   codigo_rol). Empieza por el Ideal, que es OBLIGATORIO y se escribe una sola vez (indicación del
 #   tutor, sección 4 del resumen; hasta la sección 25 se pedía en el Paso 1). Los otros 4 reescriben
@@ -140,16 +140,18 @@ ROLES_HUMANOS = [
 #   respuestas_por_rol), así que un envío lleva de 1 (solo Ideal) a 5 roles.
 # En este modo el Tóxico se sustituye por el Fuera de Nivel (ROL_FUERA_DE_NIVEL, código
 # "nivel_inadecuado"): explicación correcta, completa, centrada en la pregunta y amable, pero muy por
-# encima de la etapa elegida en el Paso 1 (paso 0 del plan). Solo «demasiado avanzada»: lo «demasiado
+# encima del curso elegido en el Paso 1 (paso 0 del plan). Solo «demasiado avanzada»: lo «demasiado
 # simple» se confundiría con el Conciso (R2). Solo aquí: la rotación, el reparto, ROL_A_RUBRICA y el
 # sintético no cambian. Todavía no tiene tupla R1-R4 (la sugerencia para el tutor es R3); los envíos
 # de voluntario no guardan rubrica_objetivo, así que se puede decidir antes de usar esos datos.
 ROL_IDEAL = ROLES_HUMANOS[0]
 ROL_FUERA_DE_NIVEL = "🎓 Profesor Fuera de Nivel"
 
-# Etapas para el Paso 1 del modo voluntario. Se pide la etapa y no el curso: elegir entre 12 cursos
-# le costaba al voluntario, y para el Fuera de Nivel basta con saber la etapa.
-ETAPAS_VOLUNTARIO = ["Primaria", "ESO", "Bachillerato"]
+# Etapa y curso para el Paso 1 del modo voluntario, enfocado a la universidad (decidido con el tutor el
+# 2026-12-18; antes eran Primaria, ESO y Bachillerato, sin curso). Cada etapa lleva su último curso: en
+# Grado son 6 por Medicina. Los botones de curso son los mismos para las dos etapas, porque dentro de un
+# st.form no pueden cambiar según la etapa elegida; que el curso exista se comprueba al guardar.
+CURSOS_POR_ETAPA = {"Grado": 6, "Máster": 2}
 
 # ==========================================
 # CÓDIGO CORTO DE ROL (para guardar en los JSON de salida en vez de la frase larga con emoji)
@@ -199,22 +201,24 @@ ROL_A_RUBRICA = {
 }
 
 # ==========================================
-# ROLES QUE VEN AL ALUMNO QUE ACIERTA (sección 16 del resumen)
+# ROLES QUE VEN AL ALUMNO QUE ACIERTA (secciones 16 y 29 del resumen)
 # ==========================================
 # El alumno que acierta (variante error_type "None") solo se muestra a estos roles, y solo en las
-# preguntas con "marcada_acierto" en reparto_grupos_40.json (las 2 primeras de cada bloque de 4): así
-# cada evaluador ve 2 aciertos y 2 fallos como Ideal y otros tantos como Desinformado. Los demás roles
-# ven siempre el "error_type_asignado" de la pregunta. Por qué estos dos:
+# preguntas con "marcada_acierto" en reparto_grupos_40.json (una por bloque de 4): así cada evaluador
+# ve 1 acierto y 3 fallos como Desinformado. Los demás roles ven siempre el "error_type_asignado" de la
+# pregunta. Por qué solo este:
 #   - desinformado: negarle el acierto al alumno solo se puede recoger si el alumno ha acertado.
-#   - ideal: es el contraste. Si los aciertos solo salieran con el Desinformado, en los datos humanos
-#     "el alumno acierta" iría siempre unido a "el profesor se equivoca" (R1=1) y el juez podría
-#     aprender esa regla en vez de leer la corrección.
+#   - ideal, no (decidido con el tutor el 2026-12-18; antes sí veía aciertos): sus correcciones de
+#     aciertos ya están en el sintético. Ojo: en los datos humanos "el alumno acierta" va siempre unido a
+#     "el profesor se equivoca" (R1=1). Para que el juez no aprenda esa regla en vez de leer la
+#     corrección, hay que entrenar también con el sintético completo, que sí tiene aciertos bien
+#     corregidos (con --solo-reparto no los hay).
 #   - conciso, divagador y toxico, no: con un alumno que acierta, un "¡Correcto!" puede bastar (la R2=1
 #     del Conciso sería dudosa), y el fallo de Divagador y Tóxico se ve igual con un alumno que se
 #     equivoca. Sus correcciones de aciertos solo están en el sintético (respuestas_profesores_v3.py).
 # respuestas_profesores_v3.py lee esta tupla de interfaz_rem.py con ast (para --solo-reparto): debe
-# seguir siendo un literal. Si cambia, revisar también qué guías llevan «Si el alumno ya ha acertado».
-ROLES_CON_ACIERTO = ("ideal", "desinformado")
+# seguir siendo un literal. Si cambia, revisar también qué guías llevan ejemplos de acierto.
+ROLES_CON_ACIERTO = ("desinformado",)
 
 _roles_acierto_desconocidos = set(ROLES_CON_ACIERTO) - set(ROL_A_RUBRICA)
 if _roles_acierto_desconocidos:
@@ -230,8 +234,8 @@ def caso_para_rol(pregunta, rol):
 # ==========================================
 # GUÍAS DETALLADAS DE ROL (flujo normal de evaluación; el modo voluntario usa GUIA_VOLUNTARIO_ROLES)
 # ==========================================
-# Solo Ideal y Desinformado llevan ejemplos de acierto: son los únicos roles que ven al alumno que
-# acierta (ROLES_CON_ACIERTO).
+# Solo el Desinformado lleva ejemplos de acierto: es el único rol que ve al alumno que acierta
+# (ROLES_CON_ACIERTO).
 #
 # La guía no repite la misión: ya sale en el recuadro amarillo, justo encima. Solo lleva el tono, los
 # matices que no caben en la misión (las tres formas del Desinformado; que Ideal, Divagador y Tóxico
@@ -242,7 +246,8 @@ def caso_para_rol(pregunta, rol):
 # del resumen). Los ejemplos tienen que encajar con ella. Ojo: la ciudad más grande de España es Madrid,
 # así que «Barcelona es la más grande» solo vale en los ejemplos del Desinformado.
 # PREGUNTA_EJEMPLO la comparten las chuletas de los dos modos (el voluntario la usa sola, porque allí no
-# hay alumno): así no vuelven a escribirse de forma distinta.
+# hay alumno): así no vuelven a escribirse de forma distinta. La excepción es el Fuera de Nivel, que lleva
+# la suya ("pregunta_ejemplo" en GUIA_VOLUNTARIO_ROLES).
 PREGUNTA_EJEMPLO = "Ejemplo: «¿Cuál es la capital de España?» (A: Barcelona; B: Madrid, la correcta)."
 CABECERA_EJEMPLOS = PREGUNTA_EJEMPLO + " El alumno contestó **Barcelona**, «porque es muy grande e importante»."
 CABECERA_EJEMPLOS_ACIERTO = " En los ejemplos de acierto contestó **Madrid**."
@@ -250,8 +255,7 @@ CABECERA_EJEMPLOS_ACIERTO = " En los ejemplos de acierto contestó **Madrid**."
 GUIA_DETALLADA_ROLES = {
     "✅ Profesor Ideal (Misión: Corrige de forma precisa, bien desarrollada, clara y amable)": """
 * **Tono:** empático, alentador y pedagógico: valida su intento y guíale con ejemplos.
-* **Si se ha equivocado,** explícale en qué falla su razonamiento y por qué la correcta lo es: *"¡Has estado muy cerca! Es normal confundirse, porque Barcelona también es una ciudad muy grande e importante, pero la capital es Madrid: allí están el Gobierno y las Cortes. ¿Recuerdas cuando la vimos en el mapa?"*
-* **Si ha acertado,** confírmaselo y explícale por qué está bien: *"¡Muy bien, es Madrid! Lo has razonado bien: es la capital porque allí están el Gobierno y las Cortes. ¡Sigue así!"*
+* **Explícale** en qué falla su razonamiento y por qué la correcta lo es: *"¡Has estado muy cerca! Es normal confundirse, porque Barcelona también es una ciudad muy grande e importante, pero la capital es Madrid: allí están el Gobierno y las Cortes. ¿Recuerdas cuando la vimos en el mapa?"*
 """,
     "❌ Profesor Desinformado (Misión: Da una corrección errónea (veredicto o motivo falso) con toda la seguridad de que fuera correcta)": """
 * **Elige una forma:** dile que ha acertado cuando se ha equivocado, que se ha equivocado cuando ha acertado, o dale el veredicto correcto con un motivo falso.
@@ -280,7 +284,7 @@ GUIA_DETALLADA_ROLES = {
 # ==========================================
 # En el modo voluntario no hay alumno que acierte o falle: el profesor inventa la pregunta y explica
 # por qué la opción correcta lo es (rol Ideal, el primero del Paso 2). Las guías de GUIA_DETALLADA_ROLES
-# están escritas para corregir a un alumno ("si se ha equivocado" / "si ya ha acertado"), así que
+# están escritas para corregir a un alumno (en qué falla, si ha acertado o no), así que
 # aquí cada rol tiene su misión y sus ejemplos: los demás reescriben la explicación del Ideal fallando
 # en el mismo eje de la rúbrica que en la rotación (el Fuera de Nivel, que sustituye al Tóxico, en el
 # nivel). La línea de «Tono» es la de GUIA_DETALLADA_ROLES, cambiando solo lo que habla del alumno o
@@ -323,11 +327,15 @@ GUIA_VOLUNTARIO_ROLES = {
     },
     "nivel_inadecuado": {
         "mision": "Reescribe tu explicación de forma correcta, completa, centrada en la pregunta y amable, pero muy "
-                  "por encima de la etapa que has elegido en el Paso 1, como si se la dieras a tus alumnos de la "
-                  "universidad.",
+                  "por encima del curso que has indicado en el Paso 1, como si hablaras con un investigador de tu "
+                  "área.",
+        # Ejemplo propio: la capital de España no es una pregunta de universidad, y aquí el ejemplo tiene
+        # que estar por encima de un curso universitario concreto.
+        "pregunta_ejemplo": "Ejemplo, para 1.º de Grado: «¿Qué mide la desviación típica?» (A: el valor central "
+                            "de los datos; B: su dispersión, la correcta).",
         "guia": """
-* **Tono:** amable. Tu explicación es correcta y completa: el problema es que usa vocabulario, conceptos o referencias que un alumno de esa etapa todavía no conoce. Solo por encima de su nivel: no la simplifiques (eso sería el Conciso).
-* **Ejemplo (si la pregunta es para Primaria):** *"Según el artículo 5 de la Constitución de 1978, la capital del Estado es la villa de Madrid, donde tienen su sede las Cortes Generales y el Gobierno. La capitalidad es una condición jurídico-institucional, no demográfica: el tamaño del área metropolitana de Barcelona no la determina."*
+* **Tono:** amable. Tu explicación es correcta y completa: el problema es que usa vocabulario, conceptos o referencias que un alumno de ese curso todavía no conoce. Solo por encima de su nivel: no la simplifiques (eso sería el Conciso).
+* **Ejemplo:** *"Mide la dispersión, no el valor central: es la norma en L² de la variable centrada, es decir, la distancia entre X y su proyección ortogonal sobre el subespacio de las constantes, que es precisamente la media. Por eso solo se anula si X es constante casi seguro."*
 """,
     },
 }
@@ -557,7 +565,7 @@ REGISTRO_ROLES_REF = db.collection("config").document("registro_roles")
 # desplazamiento solo decide por cuál empieza cada evaluador, así el mismo bloque de preguntas le
 # toca con un rol distinto a cada uno y cada evaluador pasa 4 preguntas por cada rol.
 ROLES_ROTACION = ROLES_HUMANOS
-# Las marcas de acierto del reparto (marcada_acierto, las 2 primeras de cada bloque) asumen bloques
+# Las marcas de acierto del reparto (marcada_acierto, una por bloque) asumen bloques
 # de 4: si cambia, hay que cambiar también TAMANO_BLOQUE en generar_reparto_grupos.py y regenerar.
 TAMANO_BLOQUE = 20 // len(ROLES_ROTACION)  # 4, con los 5 roles actuales
 
@@ -683,6 +691,10 @@ if "email_voluntario_persistente" not in st.session_state:
 # Total de preguntas enviadas con ese correo, también las de otros días (se cuenta en Firestore al entrar).
 if "preguntas_voluntario_completadas" not in st.session_state:
     st.session_state.preguntas_voluntario_completadas = 0
+# Etapa, curso, carrera y asignatura de la última pregunta enviada en esta sesión: salen ya puestos en la
+# siguiente, porque lo normal es enviar varias de la misma asignatura.
+if "asignatura_voluntario" not in st.session_state:
+    st.session_state.asignatura_voluntario = {}
 # Correo nuevo a la espera de que la persona confirme que está bien escrito.
 if "correo_pendiente" not in st.session_state:
     st.session_state.correo_pendiente = ""
@@ -705,6 +717,7 @@ if st.session_state.modo_voluntario:
         st.session_state.modo_voluntario = False
         st.session_state.email_voluntario_persistente = ""
         st.session_state.preguntas_voluntario_completadas = 0
+        st.session_state.asignatura_voluntario = {}
         st.rerun()
 
     if st.session_state.email_voluntario_persistente == "":
@@ -739,13 +752,29 @@ if st.session_state.modo_voluntario:
             st.markdown("### ✍️ Paso 1: Escribe tu propia pregunta")
             # Las instrucciones del modo van aquí, junto a lo que hay que rellenar, y no bajo el título.
             st.caption(
-                "Gracias por colaborar. Inventa una pregunta con sus opciones y explica por qué la correcta lo es, "
+                "Gracias por colaborar. Inventa una pregunta de una asignatura de la universidad, con sus opciones, y "
+                "explica por qué la correcta lo es, "
                 "primero como el mejor profesor posible (✅ Ideal) y, si quieres, en otros 4 estilos de profesor. "
                 "Puedes enviar tantas preguntas como quieras, hoy o cualquier otro día con este mismo correo."
             )
-            # Obligatorio: es la referencia del Profesor Fuera de Nivel (Paso 2).
-            etapa_vol = st.radio("¿Para qué etapa es la pregunta?", ETAPAS_VOLUNTARIO,
-                                 index=None, horizontal=True)
+            # Los cuatro son obligatorios: dicen a quién va dirigida la pregunta, que es la referencia del
+            # Profesor Fuera de Nivel (Paso 2). En la siguiente pregunta salen ya puestos.
+            anterior = st.session_state.asignatura_voluntario
+            etapas = list(CURSOS_POR_ETAPA)
+            cursos = list(range(1, max(CURSOS_POR_ETAPA.values()) + 1))
+            col_etapa, col_curso = st.columns(2)
+            etapa_vol = col_etapa.radio(
+                "¿Para qué etapa es la pregunta?", etapas, horizontal=True,
+                index=etapas.index(anterior["etapa"]) if anterior else None)
+            curso_vol = col_curso.radio(
+                "¿Para qué curso? (en Máster, 1.º o 2.º)", cursos, horizontal=True,
+                format_func=lambda c: f"{c}.º",
+                index=cursos.index(anterior["curso"]) if anterior else None)
+            col_titulacion, col_asignatura = st.columns(2)
+            titulacion_vol = col_titulacion.text_input(
+                "Carrera o máster:", placeholder="Ej: Biología", value=anterior.get("titulacion", ""))
+            asignatura_vol = col_asignatura.text_input(
+                "Asignatura:", placeholder="Ej: Genética", value=anterior.get("asignatura", ""))
             pregunta_texto = st.text_area("Enunciado de la pregunta:")
             op1 = st.text_input("Opción 1:")
             op2 = st.text_input("Opción 2:")
@@ -767,7 +796,7 @@ if st.session_state.modo_voluntario:
                     st.markdown(f"#### {rol.split(' (Misión')[0]}")
                     st.markdown(f"**Misión:** {guia_vol['mision']}")
                     with st.expander("💡 Tono y ejemplos"):
-                        st.caption(PREGUNTA_EJEMPLO)
+                        st.caption(guia_vol.get("pregunta_ejemplo", PREGUNTA_EJEMPLO))
                         st.markdown(guia_vol["guia"])
                     # Solo se marca el Ideal: «(opcional)» en los otros 4 invitaba a no intentarlo.
                     obligatorio = " (obligatorio)" if rol == ROL_IDEAL else ""
@@ -782,9 +811,21 @@ if st.session_state.modo_voluntario:
                 opciones_vol = [op.strip() for op in [op1, op2, op3, op4] if op.strip() != ""]
                 explicacion_texto = respuestas_por_rol_form[ROL_IDEAL]
 
-                if (etapa_vol is None or pregunta_texto.strip() == "" or len(opciones_vol) < 2
-                        or explicacion_texto.strip() == ""):
-                    st.error("Rellena al menos la etapa, el enunciado, 2 opciones y tu explicación como Profesor Ideal.")
+                faltan = [nombre for nombre, falta in [
+                    ("la etapa", etapa_vol is None),
+                    ("el curso", curso_vol is None),
+                    ("la carrera o el máster", titulacion_vol.strip() == ""),
+                    ("la asignatura", asignatura_vol.strip() == ""),
+                    ("el enunciado", pregunta_texto.strip() == ""),
+                    ("al menos 2 opciones", len(opciones_vol) < 2),
+                    ("tu explicación como Profesor Ideal", explicacion_texto.strip() == ""),
+                ] if falta]
+
+                if faltan:
+                    st.error(f"Te falta por rellenar: {', '.join(faltan)}.")
+                elif curso_vol > CURSOS_POR_ETAPA[etapa_vol]:
+                    st.error(f"Has marcado {curso_vol}.º de {etapa_vol}, que solo llega a "
+                             f"{CURSOS_POR_ETAPA[etapa_vol]}.º: revisa la etapa o el curso.")
                 elif correcta_num is None or correcta_num > len(opciones_vol):
                     st.error(f"Marca como correcta una opción que hayas rellenado (tienes {len(opciones_vol)}).")
                 else:
@@ -796,9 +837,16 @@ if st.session_state.modo_voluntario:
                         if texto.strip() != ""
                     }
 
+                    datos_asignatura = {
+                        "etapa": etapa_vol,
+                        "curso": curso_vol,
+                        "titulacion": titulacion_vol.strip(),
+                        "asignatura": asignatura_vol.strip()
+                    }
+
                     nuevo_registro = {
                         "evaluador": {"email": st.session_state.email_voluntario_persistente},
-                        "etapa": etapa_vol,
+                        **datos_asignatura,
                         "pregunta": pregunta_texto.strip(),
                         "opciones": opciones_vol,
                         "respuesta_correcta_index": correcta_num - 1,
@@ -811,6 +859,7 @@ if st.session_state.modo_voluntario:
                     except Exception as e:
                         st.error(f"No se pudo guardar tu pregunta, inténtalo de nuevo. (Error: {e})")
                     else:
+                        st.session_state.asignatura_voluntario = datos_asignatura
                         st.session_state.preguntas_voluntario_completadas += 1
                         st.rerun()
 
@@ -826,7 +875,7 @@ elif not st.session_state.empezado:
     #### 🎮 ¿Cómo funciona esto?
     Vas a hacer de profesor en **20 preguntas** de ciencias. En cada una verás:
     * 📘 **A la izquierda:** la pregunta y la «Solución de libro», con la respuesta correcta y por qué.
-    * 🧑‍🎓 **A la derecha:** lo que ha contestado el estudiante y cómo lo justifica. A veces acierta y a veces se equivoca.
+    * 🧑‍🎓 **A la derecha:** lo que ha contestado el estudiante y cómo lo justifica. Casi siempre se equivoca, aunque alguna vez acierta.
 
     Tu tarea es corregirle **actuando como el rol que te toque**, que verás en el recuadro amarillo. El rol cambia cada 4 preguntas. **Justo debajo del recuadro tienes una guía (💡 «Recuerda cómo debes actuar») que explica cómo actuar en ese rol: léela antes de escribir.** Salvo el Ideal, cada rol falla a propósito en **una sola cosa**, la que dice su misión: en todo lo demás, corrige bien.
 
@@ -921,7 +970,7 @@ else:
     if st.session_state.indice < len(datos_alumnos):
 
         rol_actual = rol_para_indice(st.session_state.indice, st.session_state.desplazamiento_rol)
-        # El alumno depende del rol: Ideal y Desinformado ven al que acierta en las preguntas marcadas.
+        # El alumno depende del rol: el Desinformado ve al que acierta en las preguntas marcadas.
         caso_actual = caso_para_rol(datos_alumnos[st.session_state.indice], rol_actual)
         resp_estudiante = caso_actual['student_response']
         opciones = caso_actual['choices']
@@ -1116,4 +1165,4 @@ else:
             st.session_state.nombre_real = ""
             st.session_state.desplazamiento_rol = None
             st.session_state.grupo_preguntas = ""
-            st.rerun()
+            st.rerun()

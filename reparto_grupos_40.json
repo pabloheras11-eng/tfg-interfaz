@@ -9,7 +9,7 @@
         "question_id": "3621",
         "grupo": "A",
         "error_type_asignado": "Misinterpretation_of_Question",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "98",
@@ -33,7 +33,7 @@
         "question_id": "10631",
         "grupo": "A",
         "error_type_asignado": "Factual_Error",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "10436",
@@ -57,7 +57,7 @@
         "question_id": "2134",
         "grupo": "A",
         "error_type_asignado": "Overgeneralization",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "19957",
@@ -75,7 +75,7 @@
         "question_id": "9883",
         "grupo": "A",
         "error_type_asignado": "Conceptual_Misconception",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "16924",
@@ -99,7 +99,7 @@
         "question_id": "792",
         "grupo": "A",
         "error_type_asignado": "Incomplete_Reasoning",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "29",
@@ -129,7 +129,7 @@
         "question_id": "3902",
         "grupo": "B",
         "error_type_asignado": "Misinterpretation_of_Question",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "128",
@@ -153,7 +153,7 @@
         "question_id": "19706",
         "grupo": "B",
         "error_type_asignado": "Factual_Error",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "19156",
@@ -177,7 +177,7 @@
         "question_id": "15452",
         "grupo": "B",
         "error_type_asignado": "Overgeneralization",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "16497",
@@ -195,7 +195,7 @@
         "question_id": "17157",
         "grupo": "B",
         "error_type_asignado": "Conceptual_Misconception",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "390",
@@ -219,7 +219,7 @@
         "question_id": "8254",
         "grupo": "B",
         "error_type_asignado": "Incomplete_Reasoning",
-        "marcada_acierto": true
+        "marcada_acierto": false
     },
     {
         "question_id": "20555",
